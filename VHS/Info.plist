@@ -5,6 +5,50 @@
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>mp4</string>
+				<string>m4v</string>
+				<string>mov</string>
+				<string>qt</string>
+				<string>mkv</string>
+				<string>mk3d</string>
+				<string>avi</string>
+				<string>webm</string>
+				<string>flv</string>
+				<string>f4v</string>
+				<string>wmv</string>
+				<string>asf</string>
+				<string>mpg</string>
+				<string>mpeg</string>
+				<string>mpe</string>
+				<string>m1v</string>
+				<string>m2v</string>
+				<string>mp2v</string>
+				<string>vob</string>
+				<string>ts</string>
+				<string>m2ts</string>
+				<string>mts</string>
+				<string>tp</string>
+				<string>trp</string>
+				<string>3gp</string>
+				<string>3g2</string>
+				<string>3gpp</string>
+				<string>ogv</string>
+				<string>ogm</string>
+				<string>divx</string>
+				<string>xvid</string>
+				<string>rm</string>
+				<string>rmvb</string>
+				<string>dv</string>
+				<string>mxf</string>
+				<string>mj2</string>
+				<string>hevc</string>
+				<string>h264</string>
+				<string>264</string>
+				<string>h265</string>
+				<string>265</string>
+			</array>
 			<key>CFBundleTypeName</key>
 			<string>Video</string>
 			<key>CFBundleTypeRole</key>
@@ -14,12 +58,59 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.movie</string>
+				<string>public.video</string>
 				<string>public.audiovisual-content</string>
+				<string>public.mpeg</string>
+				<string>public.mpeg-2-video</string>
+				<string>public.mpeg-2-transport-stream</string>
 				<string>public.mpeg-4</string>
+				<string>public.3gpp</string>
+				<string>public.3gpp2</string>
+				<string>public.avi</string>
 				<string>com.apple.quicktime-movie</string>
+				<string>com.apple.m4v-video</string>
+				<string>org.webmproject.webm</string>
+				<string>org.matroska.mkv</string>
+				<string>com.microsoft.windows-media-wmv</string>
+				<string>com.adobe.flash-video</string>
 			</array>
 		</dict>
 		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>mp3</string>
+				<string>mp2</string>
+				<string>mpa</string>
+				<string>m4a</string>
+				<string>m4b</string>
+				<string>m4r</string>
+				<string>aac</string>
+				<string>adts</string>
+				<string>ac3</string>
+				<string>eac3</string>
+				<string>ec3</string>
+				<string>dts</string>
+				<string>wav</string>
+				<string>wave</string>
+				<string>bwf</string>
+				<string>caf</string>
+				<string>flac</string>
+				<string>alac</string>
+				<string>aif</string>
+				<string>aiff</string>
+				<string>aifc</string>
+				<string>opus</string>
+				<string>ogg</string>
+				<string>oga</string>
+				<string>spx</string>
+				<string>wma</string>
+				<string>amr</string>
+				<string>au</string>
+				<string>snd</string>
+				<string>mka</string>
+				<string>ape</string>
+				<string>wv</string>
+			</array>
 			<key>CFBundleTypeName</key>
 			<string>Audio</string>
 			<key>CFBundleTypeRole</key>
@@ -30,8 +121,44 @@
 			<array>
 				<string>public.audio</string>
 				<string>public.mp3</string>
+				<string>public.mpeg-4-audio</string>
+				<string>public.aac-audio</string>
+				<string>public.ac3-audio</string>
+				<string>public.aiff-audio</string>
+				<string>com.microsoft.waveform-audio</string>
+				<string>com.apple.coreaudio-format</string>
+				<string>org.xiph.flac</string>
+				<string>org.xiph.ogg-audio</string>
+				<string>org.xiph.opus</string>
+				<string>com.microsoft.windows-media-wma</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>srt</string>
+				<string>vtt</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>Subtitles</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.plain-text</string>
 			</array>
 		</dict>
 	</array>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInMedia</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

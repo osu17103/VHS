@@ -8,24 +8,49 @@ nonisolated enum VideoFilterPipeline {
         .useSoftwareRenderer: false
     ])
 
-    /// Builds a GPU-accelerated `AVVideoComposition` applying Core Image video EQ & presets.
-    /// Returns `nil` when no color/filter adjustments are active so native hardware overlay path is used.
+    /// Builds a GPU-accelerated `AVVideoComposition` applying Core Image video EQ & presets,
+    /// and optionally baking flip/rotation orientation for exports.
+    /// Returns `nil` when no requested adjustments are active so native hardware overlay path is used.
     static func buildComposition(
         for asset: AVAsset,
-        adjustments: VideoAdjustments
+        adjustments: VideoAdjustments,
+        includeOrientation: Bool = false
     ) async throws -> AVVideoComposition? {
-        guard adjustments.hasColorFilterChanges else {
+        let normalizedRotation = ((adjustments.rotationDegrees % 360) + 360) % 360
+        let hasOrientation = includeOrientation && (
+            normalizedRotation != 0 || adjustments.flipHorizontal || adjustments.flipVertical
+        )
+        guard adjustments.hasColorFilterChanges || hasOrientation else {
             return nil
         }
 
         let snapshot = adjustments
         let context = sharedCIContext
 
-        return try await AVVideoComposition(applyingFiltersTo: asset) { parameters in
-            let filtered = applyFilters(to: parameters.sourceImage, adjustments: snapshot)
-                .cropped(to: parameters.sourceImage.extent)
-            return AVCIImageFilteringResult(resultImage: filtered, ciContext: context)
+        let baseComposition = try await AVVideoComposition(applyingFiltersTo: asset) { parameters in
+            var result = parameters.sourceImage
+            if snapshot.hasColorFilterChanges {
+                result = applyFilters(to: result, adjustments: snapshot)
+                    .cropped(to: parameters.sourceImage.extent)
+            }
+            if hasOrientation {
+                result = applyOrientation(to: result, adjustments: snapshot)
+                // Re-anchor origin to (0, 0) for export renderSize alignment
+                let extent = result.extent
+                if extent.origin.x != 0 || extent.origin.y != 0 {
+                    result = result.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+                }
+            }
+            return AVCIImageFilteringResult(resultImage: result, ciContext: context)
         }
+
+        if hasOrientation && (normalizedRotation == 90 || normalizedRotation == 270),
+           let mutable = baseComposition.mutableCopy() as? AVMutableVideoComposition {
+            mutable.renderSize = CGSize(width: baseComposition.renderSize.height, height: baseComposition.renderSize.width)
+            return mutable
+        }
+
+        return baseComposition
     }
 
     /// Applies the active Core Image filter chain to a single `CIImage` frame (used by both live video and snapshots).
@@ -131,36 +156,33 @@ nonisolated enum VideoFilterPipeline {
             }
         }
 
-        // 6. Sharpness
+        // 6. Sharpness (clamped to extent to avoid dark 1px border artifacts)
         if adjustments.sharpness > 0.001 {
+            let originalExtent = working.extent
             let sharpen = CIFilter.sharpenLuminance()
-            sharpen.inputImage = working
+            sharpen.inputImage = working.clampedToExtent()
             sharpen.sharpness = Float(adjustments.sharpness)
             if let out = sharpen.outputImage {
-                working = out
+                working = out.cropped(to: originalExtent)
             }
         }
 
         return working
     }
 
-    static func renderCGImage(from cgImage: CGImage, adjustments: VideoAdjustments) -> CGImage {
-        var ciImage = CIImage(cgImage: cgImage)
-        if adjustments.hasColorFilterChanges {
-            ciImage = applyFilters(to: ciImage, adjustments: adjustments)
-                .cropped(to: ciImage.extent)
-        }
-
-        // Apply flip / rotation transforms if active
+    static func applyOrientation(to sourceImage: CIImage, adjustments: VideoAdjustments) -> CIImage {
+        var ciImage = sourceImage
         if adjustments.flipHorizontal {
+            let extent = ciImage.extent
             ciImage = ciImage
                 .transformed(by: CGAffineTransform(scaleX: -1, y: 1))
-                .transformed(by: CGAffineTransform(translationX: ciImage.extent.width, y: 0))
+                .transformed(by: CGAffineTransform(translationX: extent.maxX + extent.minX, y: 0))
         }
         if adjustments.flipVertical {
+            let extent = ciImage.extent
             ciImage = ciImage
                 .transformed(by: CGAffineTransform(scaleX: 1, y: -1))
-                .transformed(by: CGAffineTransform(translationX: 0, y: ciImage.extent.height))
+                .transformed(by: CGAffineTransform(translationX: 0, y: extent.maxY + extent.minY))
         }
 
         let normalizedRotation = ((adjustments.rotationDegrees % 360) + 360) % 360
@@ -174,7 +196,16 @@ nonisolated enum VideoFilterPipeline {
         default:
             break
         }
+        return ciImage
+    }
 
+    static func renderCGImage(from cgImage: CGImage, adjustments: VideoAdjustments) -> CGImage {
+        var ciImage = CIImage(cgImage: cgImage)
+        if adjustments.hasColorFilterChanges {
+            ciImage = applyFilters(to: ciImage, adjustments: adjustments)
+                .cropped(to: ciImage.extent)
+        }
+        ciImage = applyOrientation(to: ciImage, adjustments: adjustments)
         return sharedCIContext.createCGImage(ciImage, from: ciImage.extent) ?? cgImage
     }
 }

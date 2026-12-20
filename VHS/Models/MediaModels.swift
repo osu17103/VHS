@@ -22,9 +22,19 @@ struct PlaylistItem: Identifiable, Hashable, Codable {
     ) {
         self.id = id
         self.url = url
-        let fallbackTitle = url.isFileURL
-            ? url.deletingPathExtension().lastPathComponent
-            : (url.lastPathComponent.isEmpty ? url.absoluteString : url.lastPathComponent)
+        let fallbackTitle: String
+        if url.isFileURL {
+            fallbackTitle = url.deletingPathExtension().lastPathComponent
+        } else {
+            let last = url.lastPathComponent
+            if !last.isEmpty && last != "/" {
+                fallbackTitle = last
+            } else if let host = url.host(), !host.isEmpty {
+                fallbackTitle = host
+            } else {
+                fallbackTitle = url.absoluteString
+            }
+        }
         self.title = title ?? fallbackTitle
         self.duration = duration
         self.isNetworkStream = isNetworkStream ?? (!url.isFileURL)
@@ -53,7 +63,7 @@ struct RecentMediaEntry: Identifiable, Codable, Hashable {
 
 // MARK: - Chapters & Bookmarks
 
-struct ChapterMarker: Identifiable, Hashable {
+struct ChapterMarker: Identifiable, Hashable, Codable {
     let id: UUID
     var title: String
     var startTime: Double
@@ -337,7 +347,9 @@ struct MediaTechnicalInfo: Equatable {
 // MARK: - QuickTime Export Presets
 
 enum ExportQualityOption: String, CaseIterable, Identifiable {
-    case losslessPassthrough = "Lossless Passthrough (Fastest)"
+    case losslessMP4Remux = "Lossless MP4 Remux (No Re-encode)"
+    case losslessPassthrough = "Lossless MOV Passthrough"
+    case animatedGIF = "Animated GIF Clip (.gif)"
     case uhd4KHEVC = "4K UHD (HEVC)"
     case hd1080p = "1080p Full HD"
     case hd720p = "720p HD"
@@ -348,8 +360,10 @@ enum ExportQualityOption: String, CaseIterable, Identifiable {
 
     var avPresetName: String {
         switch self {
-        case .losslessPassthrough:
+        case .losslessMP4Remux, .losslessPassthrough:
             return AVAssetExportPresetPassthrough
+        case .animatedGIF:
+            return AVAssetExportPresetMediumQuality
         case .uhd4KHEVC:
             return AVAssetExportPresetHEVC3840x2160
         case .hd1080p:
@@ -369,19 +383,30 @@ enum ExportQualityOption: String, CaseIterable, Identifiable {
             return .m4a
         case .losslessPassthrough, .uhd4KHEVC:
             return .mov
-        case .hd1080p, .hd720p, .sd480p:
+        case .losslessMP4Remux, .animatedGIF, .hd1080p, .hd720p, .sd480p:
             return .mp4
         }
     }
 
     var fileExtension: String {
         switch self {
+        case .losslessMP4Remux, .hd1080p, .hd720p, .sd480p:
+            return "mp4"
+        case .animatedGIF:
+            return "gif"
         case .audioOnlyM4A:
             return "m4a"
         case .losslessPassthrough, .uhd4KHEVC:
             return "mov"
-        case .hd1080p, .hd720p, .sd480p:
-            return "mp4"
+        }
+    }
+
+    var worksWithVLCOnlyContainers: Bool {
+        switch self {
+        case .losslessMP4Remux, .animatedGIF:
+            return true
+        default:
+            return false
         }
     }
 }
@@ -389,6 +414,7 @@ enum ExportQualityOption: String, CaseIterable, Identifiable {
 // MARK: - Sidebar & HUD
 
 enum SidebarSection: String, CaseIterable, Identifiable {
+    case library = "Library"
     case playlist = "Playlist"
     case chapters = "Chapters"
     case video = "Video"
@@ -399,6 +425,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
     var iconName: String {
         switch self {
+        case .library:
+            return "folder.badge.gearshape"
         case .playlist:
             return "music.note.list"
         case .chapters:
@@ -424,15 +452,17 @@ struct OSDMessage: Identifiable, Equatable {
 // MARK: - Time Formatting Helper
 
 enum TimeFormatter {
+    private static let maxFormattableSeconds = Double(Int.max / 2)
+
     static func string(from seconds: Double, includeMilliseconds: Bool = false) -> String {
         guard seconds.isFinite else { return "00:00" }
         let isNegative = seconds < 0
-        let absSeconds = abs(seconds)
+        let absSeconds = min(abs(seconds), maxFormattableSeconds)
         let totalSecs = Int(absSeconds)
         let hours = totalSecs / 3600
         let mins = (totalSecs % 3600) / 60
         let secs = totalSecs % 60
-        let millis = Int((absSeconds - Double(totalSecs)) * 100)
+        let millis = min(max(Int((absSeconds - Double(totalSecs)) * 100), 0), 99)
 
         let prefix = isNegative ? "-" : ""
         if includeMilliseconds {
@@ -454,16 +484,39 @@ enum TimeFormatter {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        if let plainSeconds = Double(trimmed) {
-            return max(0, plainSeconds)
+        if !trimmed.contains(":") {
+            guard let plainSeconds = Double(trimmed),
+                  plainSeconds.isFinite,
+                  plainSeconds >= 0 else {
+                return nil
+            }
+            return plainSeconds
         }
 
-        let parts = trimmed.split(separator: ":").compactMap { Double($0) }
-        switch parts.count {
+        let rawParts = trimmed.split(separator: ":", omittingEmptySubsequences: false)
+        guard rawParts.count == 2 || rawParts.count == 3 else { return nil }
+        var values: [Double] = []
+        values.reserveCapacity(rawParts.count)
+        for part in rawParts {
+            let token = part.trimmingCharacters(in: .whitespaces)
+            guard !token.isEmpty,
+                  let val = Double(token),
+                  val.isFinite,
+                  val >= 0 else {
+                return nil
+            }
+            values.append(val)
+        }
+
+        switch values.count {
         case 2:
-            return max(0, parts[0] * 60 + parts[1])
+            guard values[1] < 60 else { return nil }
+            let total = values[0] * 60 + values[1]
+            return total.isFinite ? total : nil
         case 3:
-            return max(0, parts[0] * 3600 + parts[1] * 60 + parts[2])
+            guard values[1] < 60, values[2] < 60 else { return nil }
+            let total = values[0] * 3600 + values[1] * 60 + values[2]
+            return total.isFinite ? total : nil
         default:
             return nil
         }

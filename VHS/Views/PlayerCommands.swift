@@ -13,14 +13,77 @@ struct PlayerCommands: Commands {
                 .keyboardShortcut("o", modifiers: [.command, .option])
             Button("Open URL…") { engine.activeSheet = .openURL }
                 .keyboardShortcut("u", modifiers: .command)
+            Button("Add Watched Library Folder…") { engine.presentAddWatchedFolderPanel() }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
 
             Menu("Open Recent") {
                 ForEach(engine.recents.prefix(10)) { entry in
                     Button(entry.title) { engine.openRecent(entry) }
                 }
-                Divider()
+                if !engine.recents.isEmpty {
+                    Divider()
+                }
                 Button("Clear Menu") { engine.clearRecents() }
                     .disabled(engine.recents.isEmpty)
+            }
+
+            Menu("Saved Playlists (\(engine.savedPlaylistStore.playlists.count)/\(SavedPlaylistStore.maxPlaylists))") {
+                if engine.savedPlaylistStore.playlists.isEmpty {
+                    Text("No Saved Playlists")
+                } else {
+                    ForEach(engine.savedPlaylistStore.playlists) { saved in
+                        Button("\(saved.name) (\(saved.trackCount))") {
+                            engine.playSavedPlaylist(saved)
+                        }
+                    }
+                }
+                Divider()
+                Button("Save Current Playlist…") {
+                    engine.presentSaveCurrentPlaylistSheet()
+                }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(engine.playlist.isEmpty)
+
+                Button("New Saved Playlist from Files…") {
+                    engine.createSavedPlaylistFromOpenPanel()
+                }
+            }
+
+            Divider()
+
+            Button("Rename Current Video…") {
+                engine.presentQuickRenameSheet()
+            }
+            .keyboardShortcut("r", modifiers: [.command, .option])
+            .disabled(!engine.canRenameCurrentMedia)
+
+            Button("Batch Rename Videos…") {
+                engine.presentBatchRenameForLibrary()
+            }
+            .keyboardShortcut("r", modifiers: [.command, .option, .shift])
+
+            Menu("Finder Tags") {
+                Button("Quick Tag Popover…") {
+                    engine.showQuickTagPopover.toggle()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(!engine.canTagCurrentMedia || engine.showFileHub)
+
+                Divider()
+
+                ForEach(FinderColorTag.allCases) { colorTag in
+                    let hasTag = engine.currentFinderTags.contains {
+                        $0.caseInsensitiveCompare(colorTag.rawValue) == .orderedSame
+                    }
+                    Button(hasTag ? "✓ \(colorTag.rawValue)" : colorTag.rawValue) {
+                        engine.toggleFinderTag(colorTag.rawValue)
+                    }
+                    .keyboardShortcut(
+                        KeyEquivalent(Character("\(colorTag.shortcutDigit)")),
+                        modifiers: .control
+                    )
+                    .disabled(!engine.canTagCurrentMedia || engine.showFileHub)
+                }
             }
 
             Divider()
@@ -28,6 +91,31 @@ struct PlayerCommands: Commands {
             Button("Load Subtitle…") { engine.chooseSubtitleFile() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(!engine.hasMedia)
+
+            Button(engine.isGeneratingAISubtitles ? "Cancel AI Subtitles" : "Generate AI Subtitles") {
+                if engine.isGeneratingAISubtitles {
+                    engine.cancelAISubtitles()
+                } else {
+                    engine.generateAISubtitles()
+                }
+            }
+            .keyboardShortcut("g", modifiers: [.command, .option])
+            .disabled(!engine.canGenerateAISubtitles)
+
+            Button("Export Subtitles (.srt)…") { engine.exportCurrentSubtitlesAsSRT() }
+                .disabled(engine.externalCues.isEmpty)
+
+            Divider()
+
+            Button("Reveal Current File in Finder") {
+                engine.revealCurrentInFinder()
+            }
+            .disabled(engine.currentPlaylistItem?.url.isFileURL != true)
+
+            Button("Move Current Video to Trash", role: .destructive) {
+                engine.requestTrashCurrentVideo()
+            }
+            .disabled(!engine.canTrashCurrentMedia)
         }
 
         CommandGroup(replacing: .saveItem) {
@@ -38,9 +126,16 @@ struct PlayerCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(!engine.hasMedia)
             Divider()
-            Button("Export…") { engine.activeSheet = .export }
+            Button("One-Click Lossless Remux to MP4…") {
+                Task { await engine.oneClickRemuxCurrentToMP4() }
+            }
+            .keyboardShortcut("e", modifiers: [.command, .option])
+            .disabled(!engine.canRemuxCurrentToMP4)
+
+            Button("Remux / Trim Clip / Animated GIF…") { engine.activeSheet = .export }
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(!engine.hasMedia)
+
             Button("Merge Playlist Clips…") { Task { await engine.mergePlaylist() } }
                 .disabled(engine.playlist.count < 2)
         }
@@ -55,12 +150,28 @@ struct PlayerCommands: Commands {
 
             Divider()
 
-            Button("Skip Back 10 Seconds") { engine.skip(by: -10) }
-                .keyboardShortcut(.leftArrow, modifiers: .option)
-            Button("Skip Forward 10 Seconds") { engine.skip(by: 10) }
-                .keyboardShortcut(.rightArrow, modifiers: .option)
+            Button("Rewind \(AppSettings.formatSeconds(engine.settings.rewindFastForwardSeconds))") {
+                engine.skip(by: -engine.settings.rewindFastForwardSeconds)
+            }
+            .disabled(!engine.hasMedia)
+
+            Button("Fast-Forward \(AppSettings.formatSeconds(engine.settings.rewindFastForwardSeconds))") {
+                engine.skip(by: engine.settings.rewindFastForwardSeconds)
+            }
+            .disabled(!engine.hasMedia)
+
+            Button("Skip Back \(engine.settings.skipInterval) Seconds") {
+                engine.skip(by: -Double(engine.settings.skipInterval))
+            }
+            .disabled(!engine.hasMedia)
+            Button("Skip Forward \(engine.settings.skipInterval) Seconds") {
+                engine.skip(by: Double(engine.settings.skipInterval))
+            }
+            .disabled(!engine.hasMedia)
             Button("Previous Frame") { engine.stepFrame(by: -1) }
+                .disabled(!engine.hasMedia)
             Button("Next Frame") { engine.stepFrame(by: 1) }
+                .disabled(!engine.hasMedia)
             Button("Go to Time…") { engine.activeSheet = .goToTime }
                 .keyboardShortcut("j", modifiers: .command)
                 .disabled(!engine.hasMedia)
@@ -68,13 +179,15 @@ struct PlayerCommands: Commands {
             Divider()
 
             Button("Previous Item") { engine.previousTrack() }
-                .keyboardShortcut(.leftArrow, modifiers: .command)
+                .disabled(!engine.hasMedia)
             Button("Next Item") { engine.nextTrack() }
-                .keyboardShortcut(.rightArrow, modifiers: .command)
+                .disabled(!engine.hasMedia)
             Button("Previous Chapter") { engine.previousChapter() }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .disabled(!engine.hasMedia)
             Button("Next Chapter") { engine.nextChapter() }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .disabled(!engine.hasMedia)
 
             Divider()
 
@@ -84,8 +197,31 @@ struct PlayerCommands: Commands {
                 Button("Normal Speed") { engine.resetSpeed() }
                 Divider()
                 ForEach(PlayerEngine.speedSteps, id: \.self) { step in
-                    Button("\(step, format: .number.precision(.fractionLength(0...2)))×") {
+                    let label = String(format: "%.2g\u{00D7}", step)
+                    Button(engine.speed == step ? "✓ \(label)" : label) {
                         engine.speed = step
+                        engine.applySpeed()
+                    }
+                }
+            }
+
+            Menu("Audio Equalizer") {
+                Button(engine.equalizer.isEnabled ? "Disable Equalizer" : "Enable Equalizer") {
+                    engine.equalizer.isEnabled.toggle()
+                    engine.applyEqualizer()
+                }
+                Divider()
+                ForEach(BuiltInAudioEQPreset.presets) { preset in
+                    Button(engine.equalizer.presetName == preset.name ? "✓ \(preset.name)" : preset.name) {
+                        engine.selectBuiltInEQPreset(preset)
+                    }
+                }
+                if !engine.profileStore.customEQPresets.isEmpty {
+                    Divider()
+                    ForEach(engine.profileStore.customEQPresets) { custom in
+                        Button(engine.equalizer.presetName == custom.name ? "✓ \(custom.name)" : custom.name) {
+                            engine.selectCustomEQPreset(custom)
+                        }
                     }
                 }
             }
@@ -99,8 +235,21 @@ struct PlayerCommands: Commands {
 
             Divider()
 
-            Button("Add Bookmark") { engine.addBookmark() }
+            Button("Add Chapter at Current Time…") { engine.presentAddChapterSheet() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(!engine.canEditChapters || engine.isSavingChapters)
+            Button("Save Chapters to Video File") {
+                Task { await engine.saveChaptersToCurrentFile() }
+            }
+            .keyboardShortcut("m", modifiers: [.command, .option])
+            .disabled(!engine.canEditChapters || engine.isSavingChapters || (!engine.hasUnsavedChapters && engine.chapters.isEmpty))
+
+            Button("Add Labeled Bookmark…") { engine.presentAddLabeledBookmarkSheet() }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
                 .disabled(!engine.hasMedia)
+            Button("Quick Bookmark at Current Time") { engine.addBookmark() }
+                .disabled(!engine.hasMedia)
+
             Button("Next Subtitle Track") { engine.cycleSubtitles() }
                 .disabled(!engine.hasMedia)
             Button("Next Audio Track") { engine.cycleAudioTrack() }
@@ -110,10 +259,46 @@ struct PlayerCommands: Commands {
 
         // MARK: View
         CommandGroup(after: .toolbar) {
+            Button(engine.showFileHub ? "Close File Hub" : "Open File Hub") {
+                engine.toggleFileHub()
+            }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
+
+            Button("Back to Home") {
+                engine.returnToHome()
+            }
+            .disabled(!engine.hasMedia && !engine.showFileHub)
+
+            Divider()
+
             Button(engine.showSidebar ? "Hide Sidebar" : "Show Sidebar") {
                 engine.showSidebar.toggle()
             }
             .keyboardShortcut("s", modifiers: [.command, .option])
+
+            Button(engine.showSidebar && engine.sidebarSection == .library ? "Hide Smart Folder Library" : "Show Smart Folder Library") {
+                if engine.showSidebar && engine.sidebarSection == .library {
+                    engine.showSidebar = false
+                } else {
+                    engine.sidebarSection = .library
+                    engine.showSidebar = true
+                }
+            }
+            .keyboardShortcut("1", modifiers: [.command, .option])
+
+            Divider()
+
+            Button(engine.pipBridge.isPiPActive ? "Exit Picture in Picture" : "Enter Picture in Picture") {
+                engine.togglePictureInPicture()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .control])
+            .disabled(!engine.hasMedia)
+
+            Button(engine.isChromelessFloating ? "Exit Chromeless Floating Mode" : "Enter Chromeless Floating Mode") {
+                engine.toggleChromelessFloatingMode()
+            }
+            .keyboardShortcut("f", modifiers: [.command, .option])
+            .disabled(!engine.hasMedia || engine.showFileHub)
 
             Button(engine.isAlwaysOnTop ? "Stop Floating on Top" : "Float on Top") {
                 engine.toggleAlwaysOnTop()
@@ -123,17 +308,30 @@ struct PlayerCommands: Commands {
 
             Button("Half Size") { engine.resizeWindow(scale: 0.5) }
                 .keyboardShortcut("1", modifiers: .command)
+                .disabled(!engine.hasMedia)
             Button("Actual Size") { engine.resizeWindow(scale: 1) }
                 .keyboardShortcut("2", modifiers: .command)
+                .disabled(!engine.hasMedia)
             Button("Double Size") { engine.resizeWindow(scale: 2) }
                 .keyboardShortcut("3", modifiers: .command)
+                .disabled(!engine.hasMedia)
 
             Divider()
 
             Button("Rotate Right") { engine.rotate(by: 90) }
                 .keyboardShortcut("r", modifiers: .command)
+                .disabled(!engine.hasMedia)
             Button("Rotate Left") { engine.rotate(by: -90) }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!engine.hasMedia)
+        }
+
+        // MARK: Help
+        CommandGroup(replacing: .help) {
+            Button("Keyboard Shortcuts…") {
+                engine.activeSheet = .keyboardShortcuts
+            }
+            .keyboardShortcut("/", modifiers: .command)
         }
     }
 
